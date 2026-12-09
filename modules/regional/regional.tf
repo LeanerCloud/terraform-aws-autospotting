@@ -290,3 +290,25 @@ module "regional_resources_us-west-2" {
     aws = aws.us-west-2
   }
 }
+
+output "main_region_event_rule_arns" {
+  value = flatten([
+    try(module.regional_resources_ap-northeast-1[0].main_region_event_rule_arns, []),
+    try(module.regional_resources_ap-northeast-2[0].main_region_event_rule_arns, []),
+    try(module.regional_resources_ap-northeast-3[0].main_region_event_rule_arns, []),
+    try(module.regional_resources_ap-south-1[0].main_region_event_rule_arns, []),
+    try(module.regional_resources_ap-southeast-1[0].main_region_event_rule_arns, []),
+    try(module.regional_resources_ap-southeast-2[0].main_region_event_rule_arns, []),
+    try(module.regional_resources_ca-central-1[0].main_region_event_rule_arns, []),
+    try(module.regional_resources_eu-central-1[0].main_region_event_rule_arns, []),
+    try(module.regional_resources_eu-north-1[0].main_region_event_rule_arns, []),
+    try(module.regional_resources_eu-west-1[0].main_region_event_rule_arns, []),
+    try(module.regional_resources_eu-west-2[0].main_region_event_rule_arns, []),
+    try(module.regional_resources_eu-west-3[0].main_region_event_rule_arns, []),
+    try(module.regional_resources_sa-east-1[0].main_region_event_rule_arns, []),
+    try(module.regional_resources_us-east-1[0].main_region_event_rule_arns, []),
+    try(module.regional_resources_us-east-2[0].main_region_event_rule_arns, []),
+    try(module.regional_resources_us-west-1[0].main_region_event_rule_arns, []),
+    try(module.regional_resources_us-west-2[0].main_region_event_rule_arns, []),
+  ])
+}

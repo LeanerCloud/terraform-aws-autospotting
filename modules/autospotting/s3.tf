@@ -29,6 +29,10 @@ resource "aws_s3_bucket_lifecycle_configuration" "audit" {
     expiration {
       days = 365
     }
+
+    noncurrent_version_expiration {
+      noncurrent_days = 30
+    }
   }
 }
 
@@ -93,22 +97,40 @@ resource "aws_s3_bucket_lifecycle_configuration" "cost_history" {
     expiration {
       days = 365
     }
-  }
-}
 
-resource "aws_s3_bucket_intelligent_tiering_configuration" "cost_history" {
-  count  = var.enable_cost_dashboard ? 1 : 0
-  bucket = aws_s3_bucket.cost_history[0].id
-  name   = "ArchiveOldData"
-
-  tiering {
-    access_tier = "ARCHIVE_ACCESS"
-    days        = 90
+    noncurrent_version_expiration {
+      noncurrent_days = 30
+    }
   }
 
-  tiering {
-    access_tier = "DEEP_ARCHIVE_ACCESS"
-    days        = 180
+  rule {
+    id     = "remove-expired-delete-markers"
+    status = "Enabled"
+
+    expiration {
+      expired_object_delete_marker = true
+    }
+
+    noncurrent_version_expiration {
+      noncurrent_days = 30
+    }
+  }
+
+  rule {
+    id     = "expire-athena-results"
+    status = "Enabled"
+
+    filter {
+      prefix = "athena-results/"
+    }
+
+    expiration {
+      days = 7
+    }
+
+    noncurrent_version_expiration {
+      noncurrent_days = 30
+    }
   }
 }
 
@@ -180,4 +202,111 @@ resource "aws_s3_bucket_server_side_encryption_configuration" "cost_dashboard" {
     }
     bucket_key_enabled = true
   }
+}
+
+resource "aws_s3_bucket_lifecycle_configuration" "cost_dashboard" {
+  count  = var.enable_cost_dashboard ? 1 : 0
+  bucket = aws_s3_bucket.cost_dashboard[0].id
+
+  rule {
+    id     = "expire-superseded-dashboard-assets"
+    status = "Enabled"
+
+    filter {
+      tag {
+        key   = "autospotting:superseded"
+        value = "true"
+      }
+    }
+
+    expiration {
+      days = 30
+    }
+  }
+}
+
+resource "aws_s3_bucket_policy" "s3_audit" {
+  count  = var.enable_cost_dashboard ? 1 : 0
+  bucket = aws_s3_bucket.audit[0].id
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Sid       = "DenyInsecureTransport"
+        Effect    = "Deny"
+        Principal = "*"
+        Action    = "s3:*"
+        Resource = [
+          aws_s3_bucket.audit[0].arn,
+          "${aws_s3_bucket.audit[0].arn}/*",
+        ]
+        Condition = {
+          Bool = {
+            "aws:SecureTransport" = "false"
+          }
+        }
+      },
+      {
+        Sid    = "AllowS3ServerAccessLoggingCostHistory"
+        Effect = "Allow"
+        Principal = {
+          Service = "logging.s3.amazonaws.com"
+        }
+        Action   = "s3:PutObject"
+        Resource = "${aws_s3_bucket.audit[0].arn}/cost-history-access-logs/*"
+        Condition = {
+          ArnLike = {
+            "aws:SourceArn" = aws_s3_bucket.cost_history[0].arn
+          }
+          StringEquals = {
+            "aws:SourceAccount" = data.aws_caller_identity.current.account_id
+          }
+        }
+      },
+      {
+        Sid    = "AllowS3ServerAccessLoggingCostDashboard"
+        Effect = "Allow"
+        Principal = {
+          Service = "logging.s3.amazonaws.com"
+        }
+        Action   = "s3:PutObject"
+        Resource = "${aws_s3_bucket.audit[0].arn}/cost-dashboard-access/*"
+        Condition = {
+          ArnLike = {
+            "aws:SourceArn" = aws_s3_bucket.cost_dashboard[0].arn
+          }
+          StringEquals = {
+            "aws:SourceAccount" = data.aws_caller_identity.current.account_id
+          }
+        }
+      }
+    ]
+  })
+}
+
+resource "aws_s3_bucket_policy" "cost_history" {
+  count  = var.enable_cost_dashboard ? 1 : 0
+  bucket = aws_s3_bucket.cost_history[0].id
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Sid       = "DenyInsecureTransport"
+        Effect    = "Deny"
+        Principal = "*"
+        Action    = "s3:*"
+        Resource = [
+          aws_s3_bucket.cost_history[0].arn,
+          "${aws_s3_bucket.cost_history[0].arn}/*",
+        ]
+        Condition = {
+          Bool = {
+            "aws:SecureTransport" = "false"
+          }
+        }
+      }
+    ]
+  })
 }

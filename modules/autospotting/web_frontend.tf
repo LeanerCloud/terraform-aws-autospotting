@@ -36,6 +36,16 @@ resource "aws_lambda_permission" "cloudfront_invoke" {
   function_url_auth_type = "AWS_IAM"
 }
 
+# Function URLs created after October 2025 also require lambda:InvokeFunction.
+resource "aws_lambda_permission" "cloudfront_invoke_function" {
+  count                    = var.enable_cost_dashboard ? 1 : 0
+  action                   = "lambda:InvokeFunction"
+  function_name            = aws_lambda_function.autospotting.function_name
+  principal                = "cloudfront.amazonaws.com"
+  source_arn               = aws_cloudfront_distribution.dashboard[0].arn
+  invoked_via_function_url = true
+}
+
 # CloudFront function for SPA routing (serves index.html for all non-file paths)
 resource "aws_cloudfront_function" "spa_routing" {
   count   = var.enable_cost_dashboard ? 1 : 0
@@ -89,6 +99,49 @@ locals {
   lambda_domain    = var.enable_cost_dashboard ? replace(replace(aws_lambda_function_url.dashboard_api[0].function_url, "https://", ""), "/", "") : ""
 }
 
+resource "aws_cloudfront_response_headers_policy" "dashboard" {
+  count   = var.enable_cost_dashboard ? 1 : 0
+  name    = "${module.label.id}-dashboard-security-headers"
+  comment = "Security headers for the AutoSpotting SPA dashboard shell"
+
+  security_headers_config {
+    content_security_policy {
+      content_security_policy = "frame-ancestors 'none'; base-uri 'self'"
+      override                = false
+    }
+    content_type_options {
+      override = false
+    }
+    frame_options {
+      frame_option = "DENY"
+      override     = false
+    }
+    referrer_policy {
+      referrer_policy = "strict-origin-when-cross-origin"
+      override        = false
+    }
+    strict_transport_security {
+      access_control_max_age_sec = 31536000
+      include_subdomains         = true
+      preload                    = true
+      override                   = false
+    }
+    xss_protection {
+      protection = true
+      mode_block = true
+      override   = false
+    }
+  }
+
+  custom_headers_config {
+    items {
+      header   = "Permissions-Policy"
+      value    = "geolocation=(), microphone=(), camera=()"
+      override = false
+    }
+  }
+}
+
 # CloudFront Distribution
 resource "aws_cloudfront_distribution" "dashboard" {
   count   = var.enable_cost_dashboard ? 1 : 0
@@ -112,20 +165,23 @@ resource "aws_cloudfront_distribution" "dashboard" {
     origin_access_control_id = aws_cloudfront_origin_access_control.lambda[0].id
 
     custom_origin_config {
-      http_port              = 80
-      https_port             = 443
-      origin_protocol_policy = "https-only"
-      origin_ssl_protocols   = ["TLSv1.2"]
+      http_port                = 80
+      https_port               = 443
+      origin_protocol_policy   = "https-only"
+      origin_ssl_protocols     = ["TLSv1.2"]
+      origin_read_timeout      = 60
+      origin_keepalive_timeout = 60
     }
   }
 
   # Default behavior: S3 static assets with SPA routing
   default_cache_behavior {
-    allowed_methods        = ["GET", "HEAD", "OPTIONS"]
-    cached_methods         = ["GET", "HEAD"]
-    target_origin_id       = local.s3_origin_id
-    viewer_protocol_policy = "redirect-to-https"
-    cache_policy_id        = "658327ea-f89d-4fab-a63d-7e88639e58f6" # CachingOptimized
+    allowed_methods            = ["GET", "HEAD", "OPTIONS"]
+    cached_methods             = ["GET", "HEAD"]
+    target_origin_id           = local.s3_origin_id
+    viewer_protocol_policy     = "redirect-to-https"
+    cache_policy_id            = "658327ea-f89d-4fab-a63d-7e88639e58f6" # CachingOptimized
+    response_headers_policy_id = aws_cloudfront_response_headers_policy.dashboard[0].id
 
     function_association {
       event_type   = "viewer-request"
@@ -135,13 +191,14 @@ resource "aws_cloudfront_distribution" "dashboard" {
 
   # API behavior: forward to Lambda (no caching, forward all viewer headers except Host)
   ordered_cache_behavior {
-    path_pattern             = "/api/*"
-    allowed_methods          = ["DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT"]
-    cached_methods           = ["GET", "HEAD"]
-    target_origin_id         = local.lambda_origin_id
-    viewer_protocol_policy   = "redirect-to-https"
-    cache_policy_id          = "4135ea2d-6df8-44a3-9df3-4b5a84be39ad" # CachingDisabled
-    origin_request_policy_id = "b689b0a8-53d0-40ab-baf2-68738e2966ac" # AllViewerExceptHostHeader
+    path_pattern               = "/api/*"
+    allowed_methods            = ["DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT"]
+    cached_methods             = ["GET", "HEAD"]
+    target_origin_id           = local.lambda_origin_id
+    viewer_protocol_policy     = "redirect-to-https"
+    cache_policy_id            = "4135ea2d-6df8-44a3-9df3-4b5a84be39ad" # CachingDisabled
+    origin_request_policy_id   = "b689b0a8-53d0-40ab-baf2-68738e2966ac" # AllViewerExceptHostHeader
+    response_headers_policy_id = aws_cloudfront_response_headers_policy.dashboard[0].id
 
     function_association {
       event_type   = "viewer-request"
@@ -177,6 +234,21 @@ resource "aws_s3_bucket_policy" "cost_dashboard" {
   policy = jsonencode({
     Version = "2012-10-17"
     Statement = [
+      {
+        Sid       = "DenyInsecureTransport"
+        Effect    = "Deny"
+        Principal = "*"
+        Action    = "s3:*"
+        Resource = [
+          aws_s3_bucket.cost_dashboard[0].arn,
+          "${aws_s3_bucket.cost_dashboard[0].arn}/*",
+        ]
+        Condition = {
+          Bool = {
+            "aws:SecureTransport" = "false"
+          }
+        }
+      },
       {
         Sid    = "AllowCloudFrontServicePrincipal"
         Effect = "Allow"

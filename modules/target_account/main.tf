@@ -1,10 +1,12 @@
 data "aws_caller_identity" "current" {}
+data "aws_partition" "current" {}
 data "aws_region" "current" {}
 
 # IAM execution role that the main account Lambda assumes into this account
 resource "aws_iam_role" "execution_role" {
-  name = "${var.name_prefix}-Execution-Role"
-  path = "/"
+  name                 = "${var.name_prefix}-Execution-Role"
+  path                 = "/"
+  permissions_boundary = var.permissions_boundary_arn != "" ? var.permissions_boundary_arn : null
 
   assume_role_policy = jsonencode({
     Version = "2012-10-17"
@@ -33,42 +35,40 @@ resource "aws_iam_role_policy" "execution_policy" {
     Version = "2012-10-17"
     Statement = [
       {
-        Sid    = "AutoSpottingPermissions"
+        Sid    = "AutoScalingPermissions"
         Effect = "Allow"
         Action = [
           "autoscaling:AttachInstances",
           "autoscaling:CompleteLifecycleAction",
           "autoscaling:CreateOrUpdateTags",
+          "autoscaling:DeleteTags",
           "autoscaling:DescribeAutoScalingGroups",
-          "autoscaling:DescribeAutoScalingInstances",
           "autoscaling:DescribeInstanceRefreshes",
           "autoscaling:DescribeLaunchConfigurations",
           "autoscaling:DescribeLifecycleHooks",
-          "autoscaling:DescribeScalingActivities",
           "autoscaling:DescribeTags",
-          "autoscaling:DetachInstances",
           "autoscaling:ResumeProcesses",
           "autoscaling:SetInstanceProtection",
           "autoscaling:SuspendProcesses",
           "autoscaling:TerminateInstanceInAutoScalingGroup",
           "autoscaling:UpdateAutoScalingGroup",
-          "cloudformation:Describe*",
-          "codedeploy:CreateDeployment",
-          "codedeploy:GetApplicationRevision",
-          "codedeploy:GetDeploymentConfig",
-          "codedeploy:GetDeploymentGroup",
-          "codedeploy:ListApplications",
-          "codedeploy:ListDeploymentGroups",
+        ]
+        Resource = "*"
+      },
+      {
+        Sid    = "EC2Permissions"
+        Effect = "Allow"
+        Action = [
           "ec2:AssociateAddress",
           "ec2:AttachVolume",
           "ec2:CreateFleet",
           "ec2:CreateLaunchTemplate",
+          "ec2:CreateLaunchTemplateVersion",
           "ec2:CreateTags",
           "ec2:DeleteLaunchTemplate",
-          "ec2:DeleteTags",
+          "ec2:DeleteLaunchTemplateVersions",
           "ec2:DescribeAddresses",
           "ec2:DescribeImages",
-          "ec2:DescribeInstanceAttribute",
           "ec2:DescribeInstances",
           "ec2:DescribeLaunchTemplates",
           "ec2:DescribeLaunchTemplateVersions",
@@ -80,27 +80,83 @@ resource "aws_iam_role_policy" "execution_policy" {
           "ec2:DisassociateAddress",
           "ec2:RunInstances",
           "ec2:TerminateInstances",
-          "ecs:DeregisterContainerInstance",
+        ]
+        Resource = "*"
+      },
+      {
+        Sid    = "ELBPermissions"
+        Effect = "Allow"
+        Action = [
+          "elasticloadbalancing:DeregisterInstancesFromLoadBalancer",
+          "elasticloadbalancing:DeregisterTargets",
+          "elasticloadbalancing:DescribeLoadBalancers",
+          "elasticloadbalancing:DescribeTargetHealth",
+          "elasticloadbalancing:RegisterInstancesWithLoadBalancer",
+          "elasticloadbalancing:RegisterTargets",
+        ]
+        Resource = "*"
+      },
+      {
+        Sid    = "ECSPermissions"
+        Effect = "Allow"
+        Action = [
           "ecs:DescribeContainerInstances",
           "ecs:ListClusters",
           "ecs:ListContainerInstances",
           "ecs:UpdateContainerInstancesState",
-          "elasticbeanstalk:DescribeEnvironments",
-          "elasticloadbalancing:DeregisterInstancesFromLoadBalancer",
-          "elasticloadbalancing:DeregisterTargets",
-          "elasticloadbalancing:DescribeLoadBalancers",
-          "elasticloadbalancing:DescribeTargetGroups",
-          "elasticloadbalancing:DescribeTargetHealth",
-          "iam:CreateServiceLinkedRole",
-          "iam:PassRole",
-          "logs:CreateLogGroup",
-          "logs:CreateLogStream",
-          "logs:PutLogEvents",
-          "ssm:GetParameter",
-          "ssm:PutParameter",
-          "ssm:GetParameterHistory",
         ]
         Resource = "*"
+      },
+      {
+        Sid      = "BeanstalkPermissions"
+        Effect   = "Allow"
+        Action   = ["elasticbeanstalk:DescribeEnvironments"]
+        Resource = "*"
+      },
+      {
+        Sid    = "CodeDeployPermissions"
+        Effect = "Allow"
+        Action = [
+          "codedeploy:CreateDeployment",
+          "codedeploy:GetApplicationRevision",
+          "codedeploy:GetDeploymentConfig",
+          "codedeploy:GetDeploymentGroup",
+          "codedeploy:ListApplications",
+          "codedeploy:ListDeploymentGroups",
+        ]
+        Resource = "*"
+      },
+      {
+        Sid      = "CloudTrailReadPermissions"
+        Effect   = "Allow"
+        Action   = ["cloudtrail:LookupEvents"]
+        Resource = "*"
+      },
+      {
+        Sid      = "CloudFormationPermissions"
+        Effect   = "Allow"
+        Action   = ["cloudformation:Describe*"]
+        Resource = "arn:${data.aws_partition.current.partition}:cloudformation:*:${data.aws_caller_identity.current.account_id}:stack/*"
+      },
+      {
+        Sid      = "IAMCreateServiceLinkedRole"
+        Effect   = "Allow"
+        Action   = ["iam:CreateServiceLinkedRole"]
+        Resource = "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:role/aws-service-role/*"
+      },
+      {
+        Sid      = "IAMPassRole"
+        Effect   = "Allow"
+        Action   = ["iam:PassRole"]
+        Resource = "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:role/*"
+        Condition = {
+          StringEquals = {
+            "iam:PassedToService" = [
+              "ec2.amazonaws.com",
+              "autoscaling.amazonaws.com",
+            ]
+          }
+        }
       }
     ]
   })
@@ -108,8 +164,9 @@ resource "aws_iam_role_policy" "execution_policy" {
 
 # EventBridge cross-account role for forwarding events to the main account
 resource "aws_iam_role" "eventbridge_role" {
-  name = "${var.name_prefix}-eventbridge-role"
-  path = "/events/"
+  name                 = "${var.name_prefix}-eventbridge-role"
+  path                 = "/events/"
+  permissions_boundary = var.permissions_boundary_arn != "" ? var.permissions_boundary_arn : null
 
   assume_role_policy = jsonencode({
     Version = "2012-10-17"
@@ -135,7 +192,7 @@ resource "aws_iam_role_policy" "eventbridge_policy" {
       {
         Effect   = "Allow"
         Action   = "events:PutEvents"
-        Resource = "arn:aws:events:${var.main_region}:${var.main_account_id}:event-bus/default"
+        Resource = "arn:${data.aws_partition.current.partition}:events:${var.main_region}:${var.main_account_id}:event-bus/default"
       }
     ]
   })

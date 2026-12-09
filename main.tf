@@ -66,7 +66,7 @@ module "autospotting" {
   lambda_use_public_ecr                 = var.lambda_use_public_ecr
   log_retention_days                    = var.log_retention_days
 
-  sqs_fifo_queue_name    = "${module.label.id}.fifo"
+  sqs_queue_name         = var.sqs_queue_name
   notify_email_addresses = var.notify_email_addresses
 
   autospotting_allowed_instance_types         = var.autospotting_allowed_instance_types
@@ -90,8 +90,24 @@ module "autospotting" {
   autospotting_spot_price_buffer_percentage             = var.autospotting_spot_price_buffer_percentage
   autospotting_tag_filtering_mode                       = var.autospotting_tag_filtering_mode
   autospotting_tag_filters                              = var.autospotting_tag_filters
-  autospotting_termination_notification_action          = var.autospotting_termination_notification_action
   autospotting_handle_lifecycle_hook_events             = var.autospotting_handle_lifecycle_hook_events
+
+  lambda_execution_role_name          = var.lambda_execution_role_name
+  lambda_run_frequency                = var.lambda_run_frequency
+  central_config_bucket_owner         = var.central_config_bucket_owner
+  instance_data_update_key_secret_arn = var.instance_data_update_key_secret_arn
+  instance_data_update_key            = var.instance_data_update_key
+  invoice_mode                        = var.invoice_mode
+  fargate_vpc_cidr                    = var.fargate_vpc_cidr
+  cors_allowed_origins                = var.cors_allowed_origins
+  trusted_proxy_cidrs                 = var.trusted_proxy_cidrs
+  require_account_enrollment          = var.require_account_enrollment
+  queue_privileged_operations         = var.queue_privileged_operations
+  debug_logging                       = var.debug_logging
+  enable_security_monitoring          = var.enable_security_monitoring
+  customer_template_url               = var.customer_template_url
+  allowed_organizations               = var.allowed_organizations
+  allow_unrestricted_events           = var.allow_unrestricted_events
 
   use_existing_iam_role    = var.use_existing_iam_role
   existing_iam_role_arn    = var.use_existing_iam_role ? data.aws_arn.role_arn[0].arn : ""
@@ -156,9 +172,33 @@ resource "aws_cloudwatch_event_rule" "cloudwatch_frequency" {
   is_enabled          = var.autospotting_cron_schedule_state == "on"
 }
 
-resource "aws_cloudwatch_log_group" "log_group_autospotting" {
-  name              = "/aws/lambda/${module.label.id}"
-  retention_in_days = var.log_retention_days
+# Consolidated SQS queue policy (prevents multiple SetQueueAttributes policies from overwriting each other)
+resource "aws_sqs_queue_policy" "autospotting_sqs" {
+  count     = length(concat(module.autospotting.sqs_source_rule_arns, module.regional.main_region_event_rule_arns)) > 0 ? 1 : 0
+  queue_url = module.autospotting.sqs_queue_url
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Sid    = "AllowEventBridgeToSendSQSMessage"
+        Effect = "Allow"
+        Principal = {
+          Service = "events.amazonaws.com"
+        }
+        Action   = "sqs:SendMessage"
+        Resource = module.autospotting.sqs_queue_arn
+        Condition = {
+          ArnEquals = {
+            "aws:SourceArn" = concat(
+              module.autospotting.sqs_source_rule_arns,
+              module.regional.main_region_event_rule_arns,
+            )
+          }
+        }
+      }
+    ]
+  })
 }
 
 # Elastic Beanstalk policy
@@ -226,6 +266,13 @@ resource "aws_iam_role_policy" "put_event_policy_attachment" {
 resource "aws_cloudwatch_event_bus_policy" "per_account" {
   count          = var.enable_multi_account && var.allowed_customer_accounts != "" ? 1 : 0
   event_bus_name = "default"
+
+  lifecycle {
+    precondition {
+      condition     = !contains([for a in split(",", var.allowed_customer_accounts) : trimspace(a)], "*") || var.acknowledge_wildcard_accounts
+      error_message = "Using '*' in allowed_customer_accounts opens the account to any AWS account; set acknowledge_wildcard_accounts = true to confirm."
+    }
+  }
 
   policy = jsonencode({
     Version = "2012-10-17"

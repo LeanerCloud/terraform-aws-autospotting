@@ -20,6 +20,29 @@ data "aws_iam_policy_document" "autospotting_policy_extended" {
     resources = ["arn:aws:s3:::autospotting-central-configuration/*"]
   }
 
+  dynamic "statement" {
+    for_each = var.instance_data_update_key_secret_arn != "" ? [1] : []
+    content {
+      sid       = "InstanceDataUpdateKeySecret"
+      effect    = "Allow"
+      actions   = ["secretsmanager:GetSecretValue"]
+      resources = [var.instance_data_update_key_secret_arn]
+    }
+  }
+
+  dynamic "statement" {
+    for_each = var.enable_kms_encryption ? [1] : []
+    content {
+      sid    = "SNSTopicKeyUse"
+      effect = "Allow"
+      actions = [
+        "kms:GenerateDataKey*",
+        "kms:Decrypt",
+      ]
+      resources = [aws_kms_key.sns[0].arn]
+    }
+  }
+
   statement {
     sid = "SESsendEmail"
     actions = [
@@ -30,8 +53,14 @@ data "aws_iam_policy_document" "autospotting_policy_extended" {
     condition {
       test     = "StringEquals"
       variable = "ses:FromAddress"
-      values   = ["alerts@autospotting.io"]
+      values   = [var.ses_from_address != "" ? var.ses_from_address : "alerts@autospotting.io"]
     }
+  }
+
+  statement {
+    sid       = "SESGetAccount"
+    actions   = ["ses:GetAccount"]
+    resources = ["*"]
   }
 
   statement {
@@ -51,8 +80,10 @@ data "aws_iam_policy_document" "autospotting_policy_extended" {
       "sts:AssumeRole",
     ]
     resources = [
-      "arn:aws:iam::*:role/AutoSpotting-Execution-Role",
-      "arn:aws:iam::*:role/*-Execution-Role",
+      "arn:${data.aws_partition.current.partition}:iam::*:role/AutoSpotting-Execution-Role",
+      "arn:${data.aws_partition.current.partition}:iam::*:role/autospotting-*-Execution-Role",
+      "arn:${data.aws_partition.current.partition}:iam::*:role/AutoSpotting-*-Execution-Role",
+      "arn:${data.aws_partition.current.partition}:iam::*:role/StackSet-AutoSpotting-*-Execution-Role",
     ]
   }
 
@@ -112,6 +143,7 @@ data "aws_iam_policy_document" "autospotting_policy_extended" {
       "dynamodb:GetItem",
       "dynamodb:PutItem",
       "dynamodb:UpdateItem",
+      "dynamodb:DeleteItem",
       "dynamodb:Query",
     ]
     resources = [
@@ -125,6 +157,7 @@ data "aws_iam_policy_document" "autospotting_policy_extended" {
     actions = [
       "dynamodb:GetItem",
       "dynamodb:PutItem",
+      "dynamodb:UpdateItem",
       "dynamodb:DeleteItem",
     ]
     resources = [
@@ -197,6 +230,17 @@ data "aws_iam_policy_document" "cost_dashboard_policy" {
       "${aws_dynamodb_table.invoices[0].arn}/index/*",
       aws_dynamodb_table.company_settings[0].arn,
       aws_dynamodb_table.account_settings[0].arn,
+    ]
+  }
+
+  statement {
+    sid    = "DynamoDBUsersLastAdminGuard"
+    effect = "Allow"
+    actions = [
+      "dynamodb:ConditionCheckItem",
+    ]
+    resources = [
+      aws_dynamodb_table.users[0].arn,
     ]
   }
 

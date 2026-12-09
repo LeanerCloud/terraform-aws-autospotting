@@ -59,11 +59,6 @@ resource "aws_dynamodb_table" "customer_accounts" {
     type = "S"
   }
 
-  attribute {
-    name = "OwnedBy"
-    type = "S"
-  }
-
   global_secondary_index {
     name            = "CompanyIdIndex"
     hash_key        = "CompanyId"
@@ -75,13 +70,6 @@ resource "aws_dynamodb_table" "customer_accounts" {
     name            = "ApprovalStatusIndex"
     hash_key        = "ApprovalStatus"
     range_key       = "RegisteredAt"
-    projection_type = "ALL"
-  }
-
-  global_secondary_index {
-    name            = "OwnedByIndex"
-    hash_key        = "OwnedBy"
-    range_key       = "AccountId"
     projection_type = "ALL"
   }
 

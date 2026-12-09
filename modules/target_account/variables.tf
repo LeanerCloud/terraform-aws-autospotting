@@ -18,3 +18,9 @@ variable "name_prefix" {
   type        = string
   default     = "autospotting"
 }
+
+variable "permissions_boundary_arn" {
+  description = "Optional ARN of an IAM permissions boundary to attach to created roles"
+  type        = string
+  default     = ""
+}

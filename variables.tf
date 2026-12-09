@@ -143,19 +143,16 @@ variable "autospotting_on_demand_price_multiplier" {
 variable "autospotting_prioritized_instance_types_bias" {
   description = <<EOF
     Controls the ordering of instance types when using the capacity-optimized-prioritized
-    Spot allocation strategy. By default, using the 'lowest_price' bias it sorts instances by
-    Spot price, giving a softer preference than the 'lowest_price' Spot allocation strategy.
-    Alternatively, you can prefer newer instance types by using the 'prefer_newer_generations'
-    bias, which still orders instance types by price but penalizes instances from older
-    generations by adding 10% to their hourly price for each older generation when considering
-    them for the sorted list. For example, a C5 instance type will be penalized by 10% over C6i,
-    while a C4 will be penalized by 20%.
+    Spot allocation strategy. By default, using the 'lower_cost' bias it sorts instances by
+    Spot price for maximum savings. Alternatively, you can prefer newer instance types by using
+    the 'prefer_newer_generations' bias, which penalizes older generations by adding 10% to
+    their hourly price for each older generation, or 'lowest_price'.
   EOF
   type        = string
-  default     = "prefer_newer_generations"
+  default     = "lower_cost"
   validation {
-    condition     = contains(["prefer_newer_generations", "lowest_price"], var.autospotting_prioritized_instance_types_bias)
-    error_message = "Valid value is one of the following: prefer_newer_generations, lowest_price."
+    condition     = contains(["lower_cost", "prefer_newer_generations", "lowest_price"], var.autospotting_prioritized_instance_types_bias)
+    error_message = "Valid value is one of the following: lower_cost, prefer_newer_generations, lowest_price."
   }
 }
 
@@ -194,14 +191,7 @@ variable "autospotting_spot_price_buffer_percentage" {
 }
 
 variable "autospotting_termination_notification_action" {
-  description = <<EOF
-Action to do when receiving a Spot Instance Termination Notification.
-Must be one of 'auto' (terminate if lifecycle hook is defined, or else
-detach) [default], 'terminate' (lifecycle hook triggered), 'detach'
-(lifecycle hook not triggered)
-
-Allowed values: auto | detach | terminate
-EOF
+  description = "Deprecated: no longer used by the Lambda function; kept for backward variable compatibility."
   default     = "auto"
 }
 
@@ -272,7 +262,7 @@ variable "lambda_cpu_architecture" {
     The CPU architecture to use for running the AutoSpotting Docker image.
   EOF
   type        = string
-  default     = "x86_64"
+  default     = "arm64"
   validation {
     condition     = contains(["arm64", "x86_64"], var.lambda_cpu_architecture)
     error_message = "Valid value is one of the following: arm64, x86_64."
@@ -520,5 +510,99 @@ variable "risp_coverage_threshold" {
   description = "Threshold percentage for RISP coverage alerts"
   type        = number
   default     = 80
+}
+
+variable "sqs_queue_name" {
+  description = "Optional custom name for the standard SQS events queue."
+  type        = string
+  default     = ""
+}
+
+variable "lambda_execution_role_name" {
+  description = "Optional fixed name for the Lambda execution role (opt-in; leaving empty uses the default generated name)."
+  type        = string
+  default     = ""
+}
+
+variable "central_config_bucket_owner" {
+  description = "Optional expected AWS account ID owning the central configuration S3 bucket."
+  type        = string
+  default     = ""
+}
+
+variable "instance_data_update_key_secret_arn" {
+  description = "Optional Secrets Manager secret ARN holding the instance data update key."
+  type        = string
+  default     = ""
+}
+
+variable "instance_data_update_key" {
+  description = "Optional instance data update key (deprecated in favor of instance_data_update_key_secret_arn)."
+  type        = string
+  default     = ""
+}
+
+variable "invoice_mode" {
+  description = "Invoicing mode: 'off', 'shadow' (default), or 'live'."
+  type        = string
+  default     = "shadow"
+  validation {
+    condition     = contains(["off", "shadow", "live"], var.invoice_mode)
+    error_message = "Valid value is one of the following: off, shadow, live."
+  }
+}
+
+variable "fargate_vpc_cidr" {
+  description = "CIDR block for the Fargate VPC when use_existing_subnets is false."
+  type        = string
+  default     = "192.168.0.0/24"
+}
+
+variable "cors_allowed_origins" {
+  description = "Comma-separated list of additional allowed CORS origins for the dashboard API."
+  type        = string
+  default     = ""
+}
+
+variable "trusted_proxy_cidrs" {
+  description = "Comma-separated list of trusted proxy CIDRs for X-Forwarded-For handling."
+  type        = string
+  default     = ""
+}
+
+variable "require_account_enrollment" {
+  description = "Override for requiring account enrollment before processing ('true', 'false', or '' for mode default)."
+  type        = string
+  default     = ""
+}
+
+variable "queue_privileged_operations" {
+  description = "When true, queue privileged operations via SQS instead of executing inline."
+  type        = bool
+  default     = false
+}
+
+variable "debug_logging" {
+  description = "Enable verbose debug logging (AUTOSPOTTING_DEBUG)."
+  type        = bool
+  default     = false
+}
+
+variable "enable_security_monitoring" {
+  description = "Enable CloudWatch security monitoring metric filters and alarms."
+  type        = bool
+  default     = true
+}
+
+variable "customer_template_url" {
+  description = "Optional URL to the customer account CloudFormation template."
+  type        = string
+  default     = ""
+}
+
+variable "acknowledge_wildcard_accounts" {
+  description = "Set to true to explicitly acknowledge allowing wildcard (*) in allowed_customer_accounts."
+  type        = bool
+  default     = false
 }
 

@@ -1,7 +1,7 @@
 
 locals {
   deploy_fargate     = var.deploy_fargate
-  task_role_arn      = var.use_existing_iam_role ? data.aws_arn.role_arn[0].arn : (local.deploy_fargate ? aws_iam_role.autospotting_task_execution[0].arn : "")
+  task_role_arn      = var.use_existing_iam_role ? data.aws_arn.role_arn[0].arn : (local.deploy_fargate ? aws_iam_role.billing_task[0].arn : "")
   execution_role_arn = var.use_existing_iam_role ? data.aws_arn.role_arn[0].arn : (local.deploy_fargate ? aws_iam_role.autospotting_task_execution[0].arn : "")
 }
 
@@ -18,10 +18,10 @@ module "vpc" {
 
   name = "autospotting-${module.label.id}"
 
-  cidr = "192.168.0.0/24"
+  cidr = var.fargate_vpc_cidr
 
   azs            = [data.aws_availability_zones.available[0].names[0], data.aws_availability_zones.available[0].names[1]]
-  public_subnets = ["192.168.0.0/25", "192.168.0.128/25"]
+  public_subnets = [cidrsubnet(var.fargate_vpc_cidr, 1, 0), cidrsubnet(var.fargate_vpc_cidr, 1, 1)]
 
   enable_nat_gateway   = false
   enable_dns_hostnames = true
@@ -84,19 +84,40 @@ resource "aws_ecs_task_definition" "autospotting_task_definition" {
     name  = "autospotting-${module.label.id}"
     image = "${aws_ecr_repository.autospotting.repository_url}:${var.lambda_source_image_tag}"
 
-    environment = [{
-      name  = "AUTOMATED_INSTANCE_DATA_UPDATE"
-      value = tostring(var.automated_instance_data_update)
-      }, {
-      name  = "BILLING_ONLY"
-      value = "true"
-      }, {
-      name  = "NOTIFICATION_SNS_TOPIC"
-      value = aws_sns_topic.email_notification.arn
-      }, {
-      name  = "SAVINGS_REPORTS_FREQUENCY"
-      value = var.autospotting_savings_reports_frequency
-    }]
+    environment = concat(
+      [
+        {
+          name  = "AUTOMATED_INSTANCE_DATA_UPDATE"
+          value = tostring(var.automated_instance_data_update)
+        },
+        {
+          name  = "INSTANCE_DATA_UPDATE_KEY"
+          value = var.instance_data_update_key
+        },
+        {
+          name  = "BILLING_ONLY"
+          value = "true"
+        },
+        {
+          name  = "MAIN_ACCOUNT_ID"
+          value = data.aws_caller_identity.current.account_id
+        },
+        {
+          name  = "NOTIFICATION_SNS_TOPIC"
+          value = aws_sns_topic.email_notification.arn
+        },
+        {
+          name  = "SAVINGS_REPORTS_FREQUENCY"
+          value = var.autospotting_savings_reports_frequency
+        },
+      ],
+      var.instance_data_update_key_secret_arn != "" ? [
+        {
+          name  = "INSTANCE_DATA_UPDATE_KEY_SECRET_ARN"
+          value = var.instance_data_update_key_secret_arn
+        }
+      ] : []
+    )
     logConfiguration = {
       logDriver = "awslogs"
       options = {
@@ -125,14 +146,168 @@ resource "aws_iam_role" "autospotting_task_execution" {
       Action = "sts:AssumeRole"
     }]
   })
+  permissions_boundary = var.permissions_boundary_arn != "" ? var.permissions_boundary_arn : null
 
   tags = module.label.tags
 }
 
-resource "aws_iam_role_policy_attachment" "autospotting_task_execution_policy_attachment" {
-  count      = !var.use_existing_iam_role && local.deploy_fargate ? 1 : 0
-  policy_arn = "arn:aws:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy"
-  role       = aws_iam_role.autospotting_task_execution[0].name
+resource "aws_iam_role_policy" "autospotting_task_execution_policy" {
+  count = !var.use_existing_iam_role && local.deploy_fargate ? 1 : 0
+  name  = "AmazonECSTaskExecutionRolePolicy"
+  role  = aws_iam_role.autospotting_task_execution[0].id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Sid      = "EcrAuthorizationToken"
+        Effect   = "Allow"
+        Action   = "ecr:GetAuthorizationToken"
+        Resource = "*"
+      },
+      {
+        Sid    = "EcrPullStackRepository"
+        Effect = "Allow"
+        Action = [
+          "ecr:BatchCheckLayerAvailability",
+          "ecr:GetDownloadUrlForLayer",
+          "ecr:BatchGetImage",
+        ]
+        Resource = aws_ecr_repository.autospotting.arn
+      },
+      {
+        Sid    = "FargateLogs"
+        Effect = "Allow"
+        Action = [
+          "logs:CreateLogStream",
+          "logs:PutLogEvents",
+        ]
+        Resource = aws_cloudwatch_log_group.autospotting[0].arn
+      }
+    ]
+  })
+}
+
+resource "aws_iam_role" "billing_task" {
+  count = !var.use_existing_iam_role && local.deploy_fargate ? 1 : 0
+  name  = "autospotting-${module.label.id}-billing-task"
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect = "Allow"
+      Principal = {
+        Service = "ecs-tasks.amazonaws.com"
+      }
+      Action = "sts:AssumeRole"
+    }]
+  })
+  permissions_boundary = var.permissions_boundary_arn != "" ? var.permissions_boundary_arn : null
+
+  tags = module.label.tags
+}
+
+data "aws_iam_policy_document" "billing_task_policy" {
+  count = !var.use_existing_iam_role && local.deploy_fargate ? 1 : 0
+
+  statement {
+    sid       = "SNSPublish"
+    effect    = "Allow"
+    actions   = ["sns:Publish"]
+    resources = [aws_sns_topic.email_notification.arn]
+  }
+
+  dynamic "statement" {
+    for_each = var.enable_kms_encryption ? [1] : []
+    content {
+      sid    = "SNSTopicKeyUse"
+      effect = "Allow"
+      actions = [
+        "kms:GenerateDataKey*",
+        "kms:Decrypt",
+      ]
+      resources = [aws_kms_key.sns[0].arn]
+    }
+  }
+
+  dynamic "statement" {
+    for_each = var.instance_data_update_key_secret_arn != "" ? [1] : []
+    content {
+      sid       = "InstanceDataUpdateKeySecret"
+      effect    = "Allow"
+      actions   = ["secretsmanager:GetSecretValue"]
+      resources = [var.instance_data_update_key_secret_arn]
+    }
+  }
+
+  statement {
+    sid    = "SQSAccess"
+    effect = "Allow"
+    actions = [
+      "sqs:ReceiveMessage",
+      "sqs:SendMessage",
+      "sqs:DeleteMessage",
+      "sqs:GetQueueAttributes",
+    ]
+    resources = [aws_sqs_queue.autospotting_queue.arn]
+  }
+
+  statement {
+    sid    = "SSMParameters"
+    effect = "Allow"
+    actions = [
+      "ssm:GetParameter",
+      "ssm:PutParameter",
+      "ssm:GetParameterHistory",
+    ]
+    resources = ["arn:${data.aws_partition.current.partition}:ssm:${data.aws_region.current.id}:${data.aws_caller_identity.current.account_id}:parameter/autospotting*"]
+  }
+
+  statement {
+    sid    = "SESsendEmail"
+    effect = "Allow"
+    actions = [
+      "ses:SendEmail",
+      "ses:SendRawEmail",
+    ]
+    resources = ["*"]
+    condition {
+      test     = "StringEquals"
+      variable = "ses:FromAddress"
+      values   = [var.ses_from_address != "" ? var.ses_from_address : "alerts@autospotting.io"]
+    }
+  }
+
+  statement {
+    sid       = "S3ConfigRead"
+    effect    = "Allow"
+    actions   = ["s3:GetObject"]
+    resources = ["arn:${data.aws_partition.current.partition}:s3:::autospotting-central-configuration/*"]
+  }
+
+  statement {
+    sid    = "EC2ReadPermissions"
+    effect = "Allow"
+    actions = [
+      "ec2:DescribeImages",
+      "ec2:DescribeInstances",
+      "ec2:DescribeRegions",
+      "ec2:DescribeSpotPriceHistory",
+    ]
+    resources = ["*"]
+  }
+
+  statement {
+    sid       = "MarketplaceMetering"
+    effect    = "Allow"
+    actions   = ["aws-marketplace:MeterUsage"]
+    resources = ["*"]
+  }
+}
+
+resource "aws_iam_role_policy" "billing_task_policy" {
+  count  = !var.use_existing_iam_role && local.deploy_fargate ? 1 : 0
+  name   = "BillingTaskPolicy"
+  role   = aws_iam_role.billing_task[0].id
+  policy = data.aws_iam_policy_document.billing_task_policy[0].json
 }
 
 resource "aws_cloudwatch_log_group" "autospotting" {
@@ -185,81 +360,6 @@ resource "aws_cloudwatch_event_rule" "event_rule" {
   }
 }
 
-resource "aws_iam_role" "task_scheduler_role" {
-  count = local.deploy_fargate ? 1 : 0
-  name  = "${module.label.id}-cloudwatch-event-role"
-
-  assume_role_policy = jsonencode({
-    Version = "2012-10-17"
-    Statement = [
-      {
-        Effect = "Allow"
-        Principal = {
-          Service = "events.amazonaws.com"
-        }
-        Action = "sts:AssumeRole"
-      }
-    ]
-  })
-
-  path = "/"
-}
-
-resource "aws_iam_role_policy" "task_scheduler_policy" {
-  count = local.deploy_fargate ? 1 : 0
-  name  = "TaskSchedulerPolicy"
-  role  = aws_iam_role.task_scheduler_role[0].id
-
-  policy = jsonencode({
-    Statement = [
-      {
-        Effect = "Allow"
-        Action = [
-          "ecs:RunTask",
-          "iam:ListInstanceProfiles",
-          "iam:ListRoles",
-          "iam:PassRole"
-        ]
-        Resource = "*"
-        Condition = {
-          ArnEquals = {
-            "ecs:cluster" = aws_ecs_cluster.autospotting[0].arn
-          }
-        }
-      }
-    ]
-  })
-}
-
-resource "aws_iam_policy" "ecs_task_execution_policy" {
-  count = local.deploy_fargate ? 1 : 0
-  name  = "${module.label.id}-ecs-task-execution-policy"
-  path  = "/"
-  policy = jsonencode({
-    Version = "2012-10-17"
-    Statement = [
-      {
-        Effect = "Allow"
-        Action = [
-          "ecr:GetAuthorizationToken",
-          "ecr:BatchCheckLayerAvailability",
-          "ecr:GetDownloadUrlForLayer",
-          "ecr:BatchGetImage",
-          "logs:CreateLogStream",
-          "logs:PutLogEvents"
-        ]
-        Resource = "*"
-      }
-    ]
-  })
-}
-
-resource "aws_iam_role_policy_attachment" "ecs_task_execution_policy_attachment_custom" {
-  count      = local.deploy_fargate ? 1 : 0
-  role       = aws_iam_role.task_scheduler_role[0].name
-  policy_arn = aws_iam_policy.ecs_task_execution_policy[0].arn
-}
-
 resource "aws_cloudwatch_event_target" "ecs_scheduled_task" {
   count = local.deploy_fargate ? 1 : 0
 
@@ -295,9 +395,14 @@ data "aws_iam_policy_document" "scheduled_task_event_role_policy_document" {
     sid    = "AllowECSRunTask"
     effect = "Allow"
 
-    actions = ["ecs:RunTask"]
+    actions   = ["ecs:RunTask"]
+    resources = [aws_ecs_task_definition.autospotting_task_definition[0].arn]
 
-    resources = ["*"]
+    condition {
+      test     = "ArnEquals"
+      variable = "ecs:cluster"
+      values   = [aws_ecs_cluster.autospotting[0].arn]
+    }
   }
 
   statement {
@@ -307,5 +412,11 @@ data "aws_iam_policy_document" "scheduled_task_event_role_policy_document" {
     actions = ["iam:PassRole"]
 
     resources = local.execution_role_arn == "" ? [local.task_role_arn] : [local.task_role_arn, local.execution_role_arn]
+
+    condition {
+      test     = "StringEquals"
+      variable = "iam:PassedToService"
+      values   = ["ecs-tasks.amazonaws.com"]
+    }
   }
 }

@@ -11,7 +11,6 @@ variable "autospotting_regions_enabled" {}
 variable "autospotting_spot_price_buffer_percentage" {}
 variable "autospotting_tag_filtering_mode" {}
 variable "autospotting_tag_filters" {}
-variable "autospotting_termination_notification_action" {}
 
 variable "autospotting_automated_instance_data_update" {
   type        = bool
@@ -35,10 +34,10 @@ variable "autospotting_instance_types_per_az" {
 
 variable "autospotting_prioritized_instance_types_bias" {
   type        = string
-  description = "Controls the Autospotting instance selection strategy. Valid values: 'prefer_newer_generations', 'lowest_price'."
+  description = "Controls the Autospotting instance selection strategy. Valid values: 'lower_cost', 'prefer_newer_generations', 'lowest_price'."
   validation {
-    condition     = contains(["prefer_newer_generations", "lowest_price"], var.autospotting_prioritized_instance_types_bias)
-    error_message = "Invalid value for autospotting_prioritized_instance_types_bias. Allowed values: 'prefer_newer_generations', 'lowest_price'."
+    condition     = contains(["lower_cost", "prefer_newer_generations", "lowest_price"], var.autospotting_prioritized_instance_types_bias)
+    error_message = "Invalid value for autospotting_prioritized_instance_types_bias. Allowed values: 'lower_cost', 'prefer_newer_generations', 'lowest_price'."
   }
 }
 
@@ -71,7 +70,11 @@ variable "lambda_use_public_ecr" {
   description = "Use a public ECR repo"
 }
 
-variable "sqs_fifo_queue_name" {}
+variable "sqs_queue_name" {
+  type        = string
+  default     = ""
+  description = "Optional custom name for the standard SQS events queue."
+}
 
 variable "lambda_tags" {
   description = "Tags to be applied to the Lambda function"
@@ -265,6 +268,106 @@ variable "risp_coverage_threshold" {
   description = "Threshold percentage for RISP coverage alerts"
   type        = number
   default     = 80
+}
+
+variable "lambda_execution_role_name" {
+  description = "Optional fixed name for the Lambda execution role (opt-in; leaving empty uses the default generated name)."
+  type        = string
+  default     = ""
+}
+
+variable "lambda_run_frequency" {
+  description = "Schedule expression for periodic Lambda runs (passed as EXECUTION_FREQUENCY)."
+  type        = string
+  default     = "rate(30 minutes)"
+}
+
+variable "central_config_bucket_owner" {
+  description = "Optional expected AWS account ID owning the central configuration S3 bucket."
+  type        = string
+  default     = ""
+}
+
+variable "instance_data_update_key_secret_arn" {
+  description = "Optional Secrets Manager secret ARN holding the instance data update key."
+  type        = string
+  default     = ""
+}
+
+variable "instance_data_update_key" {
+  description = "Optional instance data update key (deprecated in favor of instance_data_update_key_secret_arn)."
+  type        = string
+  default     = ""
+}
+
+variable "invoice_mode" {
+  description = "Invoicing mode: 'off', 'shadow' (default), or 'live'."
+  type        = string
+  default     = "shadow"
+  validation {
+    condition     = contains(["off", "shadow", "live"], var.invoice_mode)
+    error_message = "Invalid value for invoice_mode. Allowed values: 'off', 'shadow', 'live'."
+  }
+}
+
+variable "fargate_vpc_cidr" {
+  description = "CIDR block for the Fargate VPC when use_existing_subnets is false."
+  type        = string
+  default     = "192.168.0.0/24"
+}
+
+variable "cors_allowed_origins" {
+  description = "Comma-separated list of additional allowed CORS origins for the dashboard API."
+  type        = string
+  default     = ""
+}
+
+variable "trusted_proxy_cidrs" {
+  description = "Comma-separated list of trusted proxy CIDRs for X-Forwarded-For handling."
+  type        = string
+  default     = ""
+}
+
+variable "require_account_enrollment" {
+  description = "Override for requiring account enrollment before processing ('true', 'false', or '' for mode default)."
+  type        = string
+  default     = ""
+}
+
+variable "queue_privileged_operations" {
+  description = "When true, queue privileged operations via SQS instead of executing inline."
+  type        = bool
+  default     = false
+}
+
+variable "debug_logging" {
+  description = "Enable verbose debug logging (AUTOSPOTTING_DEBUG)."
+  type        = bool
+  default     = false
+}
+
+variable "enable_security_monitoring" {
+  description = "Enable CloudWatch security monitoring metric filters and alarms."
+  type        = bool
+  default     = true
+}
+
+variable "customer_template_url" {
+  description = "Optional URL to the customer account CloudFormation template."
+  type        = string
+  default     = ""
+}
+
+variable "allowed_organizations" {
+  description = "Comma-separated AWS Organization IDs allowed to send events to the default event bus."
+  type        = string
+  default     = ""
+}
+
+variable "allow_unrestricted_events" {
+  description = "Allow any AWS account to send events to the default event bus (SaaS mode)."
+  type        = bool
+  default     = false
 }
 
 # Label configuration
