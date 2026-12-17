@@ -24,7 +24,7 @@ module "regional_resources_${region}" {
 output "main_region_event_rule_arns" {
   value = flatten([
 %{ for region in regions ~}
-    try(module.regional_resources_${region}[0].main_region_event_rule_arns, []),
+    contains(var.regions, "${region}") ? module.regional_resources_${region}[0].main_region_event_rule_arns : [],
 %{ endfor ~}
   ])
 }
