@@ -26,8 +26,8 @@ rules in state instead of destroying and recreating them. Tested against a real
   }
   ```
 
-  Tested plan with this block: `Plan: 1 to import, 53 to add, 14 to change,
-  11 to destroy.` Do not use the `terraform import` CLI for this before the
+  Tested plan with this block on a copy of the state: `Plan: 1 to import, 53 to
+  add, 14 to change, 11 to destroy.` (the live runs are in the next section). Do not use the `terraform import` CLI for this before the
   first apply: on Terraform 1.10.5 it failed with "Provider configuration
   not present" because the old `module.aws_lambda_function` addresses were still
   in state (the CLI did not apply the `moved` blocks). `terraform apply
@@ -76,6 +76,56 @@ effect. 40 new variables were added.
 The 1.3.0-tf1 `modules/lambda/versions.tf` only required Terraform >= 0.12.
 1.4.x needs Terraform >= 1.3, AWS provider >= 5.0, random >= 3.0 and
 kreuzwerker/docker ~> 3.0; `terraform init` fails with older versions.
+
+## Live upgrade results
+
+Two real 1.3.0-tf1 stacks were upgraded end to end on Terraform 1.10.5 with the
+`moved.tf` blocks and the log-group `import {}` block. Plan:
+`1 to import, 54 to add, 14 to change, 16 to destroy`. Apply: `1 imported, 54
+added, 14 changed, 16 destroyed`. A second plan showed no changes, and the
+Lambda ran correctly on arm64. Terraform 1.3 and 1.4 were not tested.
+
+The counts depend on the image tag and the module source path. The 16 destroys
+are 9 pure destroys plus 7 replacements: the ECS task definition, the Lambda
+event source mapping, `docker_image`, `docker_tag`, `docker_registry_image` and
+two `local_file` resources (the last five are replaced because the image tag or
+source changed; this is expected). The ECR repository, SNS topic and Lambda
+function are not destroyed or replaced, and the DynamoDB tables are created
+fresh (they did not exist in 1.3).
+
+Other settings the tests relied on:
+
+- `create_service_linked_roles` defaults to `true` (it creates the Spot role,
+  and the ECS role when Fargate is on). The old test state had none, so the
+  tests set it to `false`. If your account already has these roles, set
+  `create_service_linked_roles = false`, otherwise creation fails because they
+  already exist.
+- `lambda_source_image` is the image name inside the ECR repository given by
+  `lambda_source_ecr` (the variable default is `cloudutil/autospotting`); a name
+  that does not exist there fails the docker pull with a manifest-unknown error.
+
+## Destroying the module
+
+`modules/autospotting/dynamodb.tf` sets `lifecycle { prevent_destroy = true }`
+on three tables: `customer_accounts` (line 86), `companies` (line 114) and
+`invoices` (line 514). `terraform destroy` therefore fails with "Instance cannot
+be destroyed" by design, and the live test stacks hit this. Either remove those
+guards in your copy of the module, or take the tables out of state first
+(this keeps the tables in AWS):
+
+```
+terraform state rm 'module.<name>.module.autospotting.aws_dynamodb_table.customer_accounts'
+terraform state rm 'module.<name>.module.autospotting.aws_dynamodb_table.companies'
+terraform state rm 'module.<name>.module.autospotting.aws_dynamodb_table.invoices'
+terraform destroy
+```
+
+I only checked the syntax on a scratch copy of the old state (`terraform plan
+-destroy` planned 35 destroys; `state rm -dry-run` accepted the address form).
+That state has no DynamoDB tables, so the guard error itself was not reproduced
+there, and no destroy was run. `-target` before the first apply fails with
+"Moved resource instances excluded by targeting", so use it only after the
+upgrade apply.
 
 ## Test environment
 
