@@ -13,7 +13,7 @@ resource "aws_kms_key" "dynamodb" {
         Sid    = "EnableIAMPolicies"
         Effect = "Allow"
         Principal = {
-          AWS = "arn:aws:iam::${data.aws_caller_identity.current.account_id}:root"
+          AWS = "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:root"
         }
         Action = [
           "kms:Decrypt",
@@ -96,7 +96,7 @@ resource "aws_kms_key" "sns" {
         Sid    = "EnableIAMPolicies"
         Effect = "Allow"
         Principal = {
-          AWS = "arn:aws:iam::${data.aws_caller_identity.current.account_id}:root"
+          AWS = "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:root"
         }
         Action = [
           "kms:Decrypt",

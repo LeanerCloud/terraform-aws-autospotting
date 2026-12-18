@@ -133,3 +133,24 @@ The plan numbers above come from Terraform v1.10.5 with the AWS provider 6.x,
 against a copy of a real 1.3.0-tf1 state with `deploy_fargate` on. The plan
 numbers and the CLI import failure were observed on 1.10.5 only. Nothing was run
 on Terraform 1.3 or 1.4.
+
+# GovCloud support
+
+The new `govcloud_regions` variable (default `["us-gov-west-1", "us-gov-east-1"]`)
+replaces `autospotting_regions_enabled` when the module is applied in the
+`aws-us-gov` partition; in the commercial partition nothing changes. The
+per-region provider aliases and regional modules in `modules/regional` are
+generated from `data.aws_regions`, which lists the GovCloud regions in that
+partition, so in GovCloud run `terraform apply` twice: the first apply
+regenerates `providers.tf` and `regional.tf`, the second creates the regional
+resources (the same two-step flow as changing the regions in the commercial
+partition). GovCloud is untested, and `lambda_source_ecr` must point at a
+registry reachable from GovCloud (the default is the commercial Marketplace
+registry).
+
+The `regions` output is now a list in the order given instead of a sorted set
+(cosmetic, nothing in the module uses it). The first GovCloud apply creates no
+regional resources and reports no error until the second apply, so check that
+the regional EventBridge rules exist. See the README GovCloud section for the
+ECR token region, `lambda_use_public_ecr`, `premium_features` and `aws-cn`
+limitations.

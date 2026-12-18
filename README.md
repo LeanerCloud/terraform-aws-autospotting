@@ -75,6 +75,36 @@ Or you can pass them in on the command line:
    -var lambda_memory_size=1024
 ```
 
+### AWS GovCloud (untested)
+
+When the module is applied in the `aws-us-gov` partition, the Lambda `REGIONS`
+setting and the regional resources use `govcloud_regions` (default
+`["us-gov-west-1", "us-gov-east-1"]`) instead of `autospotting_regions_enabled`,
+which applies to the commercial partition only. This has not been tested in a
+GovCloud account. Known caveats:
+
+- `lambda_source_ecr` defaults to the commercial AWS Marketplace registry, which
+  GovCloud cannot pull from. Point it at a registry reachable from GovCloud that
+  holds a copy of the image. `modules/autospotting/docker.tf` also hard-codes a
+  `us-east-1` provider alias for the source registry token, so the commercial
+  endpoint is used even with GovCloud credentials and no image source works in
+  GovCloud until that is changed (for example by deriving the region from the
+  `lambda_source_ecr` hostname). `lambda_use_public_ecr` cannot work in GovCloud
+  because ECR Public only exists in `us-east-1`.
+- `premium_features` (`modules/autospotting/main.tf`) is only enabled for the
+  commercial Marketplace registry and the LeanerCloud ECR account ids, so an
+  image mirrored to your own ECR silently runs with it disabled (no SaaS mode,
+  customer accounts or premium features).
+- The first `terraform apply` in GovCloud creates no regional resources and
+  reports no error, because the tracked `modules/regional/regional.tf` and
+  `providers.tf` contain no GovCloud regions. The Lambda runs with the GovCloud
+  `REGIONS` but receives no events until a second apply uses the regenerated
+  files. Apply twice and check that the regional EventBridge rules exist.
+- The CloudFront dashboard, Fargate tasks and other services used by the module
+  have not been verified in GovCloud. The `aws-cn` partition is not supported
+  or tested: it takes the commercial branch, and the ECR default and registry
+  assumptions are not adapted.
+
 ### Multiple installations
 
 You can change the names of the resources terraform will create – or run multiple instances of autospotting that target different ASGs – by using the label variables:

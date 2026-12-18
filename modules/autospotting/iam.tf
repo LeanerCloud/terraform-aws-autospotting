@@ -17,7 +17,7 @@ data "aws_iam_policy_document" "autospotting_policy_extended" {
     actions = [
       "s3:GetObject",
     ]
-    resources = ["arn:aws:s3:::autospotting-central-configuration/*"]
+    resources = ["arn:${data.aws_partition.current.partition}:s3:::autospotting-central-configuration/*"]
   }
 
   dynamic "statement" {
@@ -285,9 +285,9 @@ data "aws_iam_policy_document" "cost_dashboard_policy" {
       "glue:CreatePartition",
     ]
     resources = [
-      "arn:aws:glue:${data.aws_region.current.id}:${data.aws_caller_identity.current.account_id}:catalog",
+      "arn:${data.aws_partition.current.partition}:glue:${data.aws_region.current.id}:${data.aws_caller_identity.current.account_id}:catalog",
       aws_glue_catalog_database.cost_data[0].arn,
-      "arn:aws:glue:${data.aws_region.current.id}:${data.aws_caller_identity.current.account_id}:table/${aws_glue_catalog_database.cost_data[0].name}/*",
+      "arn:${data.aws_partition.current.partition}:glue:${data.aws_region.current.id}:${data.aws_caller_identity.current.account_id}:table/${aws_glue_catalog_database.cost_data[0].name}/*",
     ]
   }
 

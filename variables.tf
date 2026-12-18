@@ -201,8 +201,14 @@ variable "autospotting_bidding_policy" {
 }
 
 variable "autospotting_regions_enabled" {
-  description = "Regions in which autospotting is enabled"
+  description = "Regions in which autospotting is enabled. Applies to the commercial AWS partition only; in the AWS GovCloud partition govcloud_regions is used instead."
   default     = []
+}
+
+variable "govcloud_regions" {
+  description = "Regions in which autospotting is enabled (Lambda REGIONS setting and regional resources) when deployed in the AWS GovCloud partition (aws-us-gov). It defaults to all GovCloud regions. In the commercial AWS partition autospotting_regions_enabled is used instead."
+  type        = list(string)
+  default     = ["us-gov-west-1", "us-gov-east-1"]
 }
 
 variable "autospotting_tag_filters" {

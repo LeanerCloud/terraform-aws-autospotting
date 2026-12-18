@@ -40,9 +40,13 @@ data "aws_cloudwatch_event_bus" "default" {
   name = "default"
 }
 
+data "aws_partition" "current" {}
+
 locals {
   all_regions = data.aws_regions.current.names
-  regions     = var.autospotting_regions_enabled == [] ? local.all_regions : var.autospotting_regions_enabled
+  # In the GovCloud partition govcloud_regions replaces autospotting_regions_enabled
+  partition_regions = data.aws_partition.current.partition == "aws-us-gov" ? var.govcloud_regions : var.autospotting_regions_enabled
+  regions           = length(local.partition_regions) == 0 ? local.all_regions : local.partition_regions
 }
 
 output "regions" {
@@ -84,7 +88,7 @@ module "autospotting" {
   autospotting_min_on_demand_percentage                 = var.autospotting_min_on_demand_percentage
   autospotting_on_demand_price_multiplier               = var.autospotting_on_demand_price_multiplier
   autospotting_prioritized_instance_types_bias          = var.autospotting_prioritized_instance_types_bias
-  autospotting_regions_enabled                          = var.autospotting_regions_enabled
+  autospotting_regions_enabled                          = local.partition_regions
   autospotting_savings_reports_frequency                = var.autospotting_savings_reports_frequency
   autospotting_spot_allocation_strategy                 = var.autospotting_spot_allocation_strategy
   autospotting_spot_price_buffer_percentage             = var.autospotting_spot_price_buffer_percentage
@@ -281,7 +285,7 @@ resource "aws_cloudwatch_event_bus_policy" "per_account" {
         Sid    = "AllowSpecificAccountsToPutEvents"
         Effect = "Allow"
         Principal = {
-          AWS = [for acct in split(",", var.allowed_customer_accounts) : "arn:aws:iam::${trimspace(acct)}:root"]
+          AWS = [for acct in split(",", var.allowed_customer_accounts) : "arn:${data.aws_partition.current.partition}:iam::${trimspace(acct)}:root"]
         }
         Action   = "events:PutEvents"
         Resource = data.aws_cloudwatch_event_bus.default.arn

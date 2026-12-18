@@ -318,7 +318,7 @@ data "aws_iam_policy_document" "autospotting_policy" {
     sid     = "IAMServiceLinkedRole"
     actions = ["iam:CreateServiceLinkedRole"]
     resources = [
-      "arn:aws:iam::${data.aws_caller_identity.current.account_id}:role/aws-service-role/*",
+      "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:role/aws-service-role/*",
     ]
   }
 
@@ -327,7 +327,7 @@ data "aws_iam_policy_document" "autospotting_policy" {
     sid     = "IAMPassRole"
     actions = ["iam:PassRole"]
     resources = [
-      "arn:aws:iam::${data.aws_caller_identity.current.account_id}:role/*",
+      "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:role/*",
     ]
     condition {
       test     = "StringEquals"
@@ -345,8 +345,8 @@ data "aws_iam_policy_document" "autospotting_policy" {
       "logs:PutLogEvents",
     ]
     resources = [
-      "arn:aws:logs:*:${data.aws_caller_identity.current.account_id}:log-group:/aws/lambda/autospotting-*",
-      "arn:aws:logs:*:${data.aws_caller_identity.current.account_id}:log-group:/aws/lambda/autospotting-*:*",
+      "arn:${data.aws_partition.current.partition}:logs:*:${data.aws_caller_identity.current.account_id}:log-group:/aws/lambda/autospotting-*",
+      "arn:${data.aws_partition.current.partition}:logs:*:${data.aws_caller_identity.current.account_id}:log-group:/aws/lambda/autospotting-*:*",
     ]
   }
 
@@ -355,7 +355,7 @@ data "aws_iam_policy_document" "autospotting_policy" {
     sid     = "SNSPublish"
     actions = ["sns:Publish"]
     resources = [
-      "arn:aws:sns:*:${data.aws_caller_identity.current.account_id}:*autospotting*",
+      "arn:${data.aws_partition.current.partition}:sns:*:${data.aws_caller_identity.current.account_id}:*autospotting*",
     ]
   }
 
@@ -391,7 +391,7 @@ data "aws_iam_policy_document" "autospotting_policy" {
       "ssm:PutParameter",
       "ssm:GetParameterHistory",
     ]
-    resources = ["arn:aws:ssm:${data.aws_region.current.id}:${data.aws_caller_identity.current.account_id}:parameter/autospotting*"]
+    resources = ["arn:${data.aws_partition.current.partition}:ssm:${data.aws_region.current.id}:${data.aws_caller_identity.current.account_id}:parameter/autospotting*"]
   }
 }
 

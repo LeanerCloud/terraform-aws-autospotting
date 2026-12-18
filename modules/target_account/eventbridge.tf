@@ -1,5 +1,5 @@
 locals {
-  main_event_bus_arn = "arn:aws:events:${var.main_region}:${var.main_account_id}:event-bus/default"
+  main_event_bus_arn = "arn:${data.aws_partition.current.partition}:events:${var.main_region}:${var.main_account_id}:event-bus/default"
 }
 
 # 1. Spot termination / rebalance events
