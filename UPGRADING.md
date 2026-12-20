@@ -85,6 +85,13 @@ Two real 1.3.0-tf1 stacks were upgraded end to end on Terraform 1.10.5 with the
 added, 14 changed, 16 destroyed`. A second plan showed no changes, and the
 Lambda ran correctly on arm64. Terraform 1.3 and 1.4 were not tested.
 
+The plan counts above assume the image comes from a registry that is not one of
+the publisher's own. When `lambda_source_ecr` points at one of the publisher
+registries (the ones `premium_features` in `modules/autospotting/main.tf` accepts),
+the module also creates 11 billing metric filters and 11 billing alarms, so
+expect `1 to import, 76 to add, 14 to change, 16 to destroy`. A third live run
+with such a source (`76 added`, 0 errors, second plan clean) confirmed this.
+
 The counts depend on the image tag and the module source path. The 16 destroys
 are 9 pure destroys plus 7 replacements: the ECS task definition, the Lambda
 event source mapping, `docker_image`, `docker_tag`, `docker_registry_image` and
@@ -116,9 +123,15 @@ guards in your copy of the module, or take the tables out of state first
 ```
 terraform state rm 'module.<name>.module.autospotting.aws_dynamodb_table.customer_accounts'
 terraform state rm 'module.<name>.module.autospotting.aws_dynamodb_table.companies'
-terraform state rm 'module.<name>.module.autospotting.aws_dynamodb_table.invoices'
+terraform state rm 'module.<name>.module.autospotting.aws_dynamodb_table.invoices'   # only if this table exists in your state
 terraform destroy
 ```
+
+The `invoices` table exists only in some configurations: `state rm` fails with
+"No matching objects found" when it is not in your state, so run `terraform state
+list | grep dynamodb_table` first and skip the commands for tables that are not
+listed. The first two commands and the final `terraform destroy` were run for
+real on a live test stack (109 resources destroyed, 0 errors).
 
 I only checked the syntax on a scratch copy of the old state (`terraform plan
 -destroy` planned 35 destroys; `state rm -dry-run` accepted the address form).
